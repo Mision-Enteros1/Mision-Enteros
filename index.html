@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Misión Enteros — App Interactiva Offline</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #0b1220;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --border: rgba(255,255,255,0.12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: linear-gradient(180deg, var(--bg), #060b16);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 16px;
+    }
+    .app {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px 18px;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      letter-spacing: 0.3px;
+    }
+    header p {
+      margin: 2px 0 0;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    .stats {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+    .grid-top {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card h2 {
+      margin: 0;
+      font-size: 1.05rem;
+      color: var(--accent);
+    }
+    .wheel-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .pointer {
+      width: 0; height: 0;
+      border-left: 12px solid transparent;
+      border-right: 12px solid transparent;
+      border-top: 20px solid var(--warn);
+      margin-bottom: -16px;
+      z-index: 2;
+    }
+    .wheel {
+      width: 190px;
+      height: 190px;
+      border-radius: 50%;
+      border: 4px solid var(--text);
+      background: conic-gradient(
+        #22c55e 0deg 90deg,
+        #38bdf8 90deg 180deg,
+        #f59e0b 180deg 270deg,
+        #a855f7 270deg 360deg
+      );
+      position: relative;
+      transition: transform 1.6s cubic-bezier(0.18, 0.89, 0.32, 1);
+      box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+    }
+    .wheel-center {
+      position: absolute;
+      inset: 50%;
+      transform: translate(-50%, -50%);
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      background: var(--panel-2);
+      border: 2px solid var(--text);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 1.25rem;
+    }
+    .wheel-legend {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+      width: 100%;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .dice-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 4px;
+    }
+    .die {
+      background: var(--panel-2);
+      border: 2px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 10px;
+      text-align: center;
+      font-size: 2rem;
+      font-weight: 800;
+      min-height: 88px;
+      display: grid;
+      place-items: center;
+      transition: transform 0.25s ease;
+    }
+    .die.roll { transform: rotate(-6deg) scale(1.06); }
+    .mission-box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      text-align: center;
+    }
+    .mission-expr {
+      font-size: 1.45rem;
+      font-weight: 800;
+      color: var(--warn);
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-weight: 700;
+      font-size: 0.92rem;
+      cursor: pointer;
+      color: var(--text);
+      background: #334155;
+      transition: filter 0.15s ease, transform 0.08s ease;
+    }
+    button:hover { filter: brightness(1.12); }
+    button:active { transform: scale(0.97); }
+    .btn-primary { background: #0284c7; }
+    .btn-success { background: #16a34a; }
+    .btn-warn { background: #d97706; }
+
+    .track-scroll {
+      overflow-x: auto;
+      padding: 36px 8px 14px;
+    }
+    .track {
+      position: relative;
+      min-width: 860px;
+      height: 78px;
+      display: flex;
+      align-items: center;
+      user-select: none;
+    }
+    .line {
+      position: absolute;
+      left: 0; right: 0;
+      height: 6px;
+      background: #475569;
+      border-radius: 999px;
+    }
+    .ticks {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(41, 1fr);
+    }
+    .tick {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      cursor: pointer;
+    }
+    .tick .bar {
+      width: 2px;
+      height: 14px;
+      background: #94a3b8;
+    }
+    .tick.zero .bar {
+      width: 4px;
+      height: 22px;
+      background: var(--warn);
+    }
+    .tick span {
+      margin-top: 6px;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+    .tick.zero span {
+      color: var(--warn);
+      font-weight: 800;
+    }
+    .car {
+      position: absolute;
+      top: -26px;
+      transform: translateX(-50%);
+      z-index: 3;
+      background: var(--accent);
+      color: #06101c;
+      font-weight: 900;
+      padding: 4px 8px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      box-shadow: 0 6px 14px rgba(0,0,0,0.45);
+      transition: left 0.16s ease;
+      white-space: nowrap;
+    }
+    .feedback {
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      line-height: 1.45;
+      font-size: 0.95rem;
+    }
+    .feedback.ok { border-color: var(--accent-2); color: #86efac; }
+    .feedback.err { border-color: var(--danger); color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div>
+        <h1>Misión Enteros</h1>
+        <p>Ruleta de operaciones + Dos dados + Recta numérica (−20 a +20) · 100% Offline</p>
+      </div>
+      <div class="stats">
+        <div class="pill">Puntos: <span id="score">0</span></div>
+        <div class="pill">Racha: <span id="streak">0</span></div>
+        <div class="pill">Carrito: <span id="posLabel">0</span></div>
+      </div>
+    </header>
+
+    <div class="grid-top">
+      <section class="card">
+        <h2>1. Ruleta de operaciones</h2>
+        <div class="wheel-wrap">
+          <div class="pointer"></div>
+          <div class="wheel" id="wheel">
+            <div class="wheel-center" id="wheelSymbol">+</div>
+          </div>
+          <div class="wheel-legend">
+            <div>🟢 Suma (+)</div>
+            <div>🔵 Resta (−)</div>
+            <div>🟡 Multiplicación (×)</div>
+            <div>🟣 División (÷)</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn-warn" id="spinBtn">Girar ruleta y dados</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. Dos dados y misión</h2>
+        <div class="dice-row">
+          <div class="die" id="dieA">-4</div>
+          <div class="die" id="dieB">+6</div>
+        </div>
+        <div class="mission-box">
+          <div style="color:var(--muted);font-size:0.85rem;">Desafío actual</div>
+          <div class="mission-expr" id="missionExpr">(-4) + (+6) = ?</div>
+        </div>
+        <div class="btn-row">
+          <button class="btn-success" id="checkBtn">Verificar posición</button>
+          <button class="btn-primary" id="hintBtn">Pista</button>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>3. Recta numérica interactiva con carrito</h2>
+      <div class="btn-row">
+        <button data-move="-5">← −5</button>
+        <button data-move="-1">← −1</button>
+        <button id="zeroBtn">Ir a 0</button>
+        <button data-move="1">+1 →</button>
+        <button data-move="5">+5 →</button>
+      </div>
+      <div class="track-scroll">
+        <div class="track" id="track">
+          <div class="line"></div>
+          <div class="car" id="car">🚗 0</div>
+          <div class="ticks" id="ticks"></div>
+        </div>
+      </div>
+      <div class="feedback" id="feedback">
+        Coloca el carrito en el resultado de la misión (o usa las flechas del teclado ← / →) y pulsa <strong>Verificar posición</strong>.
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const MIN = -20, MAX = 20;
+    const OPS = [
+      { key: "add", symbol: "+", name: "Suma", angle: 45 },
+      { key: "sub", symbol: "−", name: "Resta", angle: 135 },
+      { key: "mul", symbol: "×", name: "Multiplicación", angle: 225 },
+      { key: "div", symbol: "÷", name: "División", angle: 315 }
+    ];
+    const DICE_VALUES = [-8, -6, -4, -2, 2, 4, 6, 8];
+
+    let state = {
+      op: OPS[0],
+      a: -4,
+      b: 6,
+      answer: 2,
+      pos: 0,
+      score: 0,
+      streak: 0,
+      wheelAngle: 0
+    };
+
+    const ticksEl = document.getElementById("ticks");
+    const carEl = document.getElementById("car");
+    const posLabelEl = document.getElementById("posLabel");
+    const wheelEl = document.getElementById("wheel");
+    const wheelSymbolEl = document.getElementById("wheelSymbol");
+    const dieAEl = document.getElementById("dieA");
+    const dieBEl = document.getElementById("dieB");
+    const missionExprEl = document.getElementById("missionExpr");
+    const feedbackEl = document.getElementById("feedback");
+    const scoreEl = document.getElementById("score");
+    const streakEl = document.getElementById("streak");
+
+    function fmt(n) {
+      return n > 0 ? `+${n}` : `${n}`;
+    }
+
+    function buildTicks() {
+      ticksEl.innerHTML = "";
+      for (let n = MIN; n <= MAX; n++) {
+        const tick = document.createElement("div");
+        tick.className = "tick" + (n === 0 ? " zero" : "");
+        tick.innerHTML = `<div class="bar"></div><span>${n}</span>`;
+        tick.addEventListener("click", () => setPos(n));
+        ticksEl.appendChild(tick);
+      }
+    }
+
+    function setPos(n) {
+      state.pos = Math.max(MIN, Math.min(MAX, n));
+      const pct = ((state.pos - MIN) / (MAX - MIN)) * 100;
+      carEl.style.left = `${pct}%`;
+      carEl.textContent = `🚗 ${state.pos}`;
+      posLabelEl.textContent = state.pos;
+    }
+
+    function pickMission() {
+      const op = OPS[Math.floor(Math.random() * OPS.length)];
+      let a = 0, b = 0, answer = 0;
+
+      if (op.key === "add") {
+        do {
+          a = DICE_VALUES[Math.floor(Math.random() * DICE_VALUES.length)];
+          b = DICE_VALUES[Math.floor(Math.random() * DICE_VALUES.length)];
+          answer = a + b;
+        } while (answer < MIN || answer > MAX);
+      } else if (op.key === "sub") {
+        do {
+          a = DICE_VALUES[Math.floor(Math.random() * DICE_VALUES.length)];
+          b = DICE_VALUES[Math.floor(Math.random() * DICE_VALUES.length)];
+          answer = a - b;
+        } while (answer < MIN || answer > MAX);
+      } else if (op.key === "mul") {
+        const small = [-4, -3, -2, 2, 3, 4];
+        a = small[Math.floor(Math.random() * small.length)];
+        b = small[Math.floor(Math.random() * small.length)];
+        answer = a * b;
+      } else {
+        const divisors = [-4, -2, 2, 4];
+        b = divisors[Math.floor(Math.random() * divisors.length)];
+        const quotients = [-4, -3, -2, 2, 3, 4];
+        answer = quotients[Math.floor(Math.random() * quotients.length)];
+        a = answer * b;
+      }
+
+      state.op = op;
+      state.a = a;
+      state.b = b;
+      state.answer = answer;
+
+      state.wheelAngle += 720 + (360 - op.angle);
+      wheelEl.style.transform = `rotate(${state.wheelAngle}deg)`;
+      wheelSymbolEl.textContent = op.symbol;
+
+      dieAEl.classList.add("roll");
+      dieBEl.classList.add("roll");
+      setTimeout(() => {
+        dieAEl.classList.remove("roll");
+        dieBEl.classList.remove("roll");
+      }, 260);
+
+      dieAEl.textContent = fmt(a);
+      dieBEl.textContent = fmt(b);
+      missionExprEl.textContent = `(${fmt(a)}) ${op.symbol} (${fmt(b)}) = ?`;
+      feedbackEl.className = "feedback";
+      feedbackEl.innerHTML = `Operación seleccionada: <strong>${op.name}</strong>. Mueve el carrito hasta el resultado.`;
+    }
+
+    document.getElementById("spinBtn").addEventListener("click", pickMission);
+    document.getElementById("zeroBtn").addEventListener("click", () => setPos(0));
+
+    document.querySelectorAll("[data-move]").forEach(btn => {
+      btn.addEventListener("click", () => setPos(state.pos + Number(btn.dataset.move)));
+    });
+
+    document.getElementById("checkBtn").addEventListener("click", () => {
+      if (state.pos === state.answer) {
+        state.score += 10;
+        state.streak += 1;
+        feedbackEl.className = "feedback ok";
+        feedbackEl.innerHTML = `¡Correcto! (${fmt(state.a)}) ${state.op.symbol} (${fmt(state.b)}) = <strong>${state.answer}</strong>.`;
+      } else {
+        state.streak = 0;
+        feedbackEl.className = "feedback err";
+        feedbackEl.innerHTML = `Aún no. Tu carrito está en <strong>${state.pos}</strong>. Revisa el signo y la dirección del desplazamiento.`;
+      }
+      scoreEl.textContent = state.score;
+      streakEl.textContent = state.streak;
+    });
+
+    document.getElementById("hintBtn").addEventListener("click", () => {
+      const signRule = state.answer > 0 ? "a la derecha del 0" : state.answer < 0 ? "a la izquierda del 0" : "en el 0";
+      feedbackEl.className = "feedback";
+      feedbackEl.innerHTML = `Pista: en <strong>${state.op.name}</strong>, el resultado queda ${signRule} (|resultado| = ${Math.abs(state.answer)}).`;
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight") setPos(state.pos + 1);
+      if (e.key === "ArrowLeft") setPos(state.pos - 1);
+    });
+
+    buildTicks();
+    setPos(0);
+    pickMission();
+  </script>
+</body>
+</html>
