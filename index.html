@@ -908,6 +908,140 @@
       const salaCodigo = (new URLSearchParams(window.location.search).get("sala") || "MATE3A").toUpperCase();
       window.MisionCloud = { sb, salaCodigo };
     </script>
-  </body>
+  <script>
+    (function () {
+      const cloud = window.MisionCloud;
+      if (!cloud || !cloud.sb) return;
+
+      const { sb, salaCodigo } = cloud;
+      let jugadorActual = null;
+
+      // Panel flotante: sala de espera + ranking en vivo
+      const panel = document.createElement("div");
+      panel.id = "mision-cloud-panel";
+      panel.style.cssText =
+        "position:fixed;right:12px;bottom:12px;z-index:9999;width:270px;max-height:60vh;overflow:auto;" +
+        "background:#0b1220;color:#f8fafc;border:1px solid rgba(148,163,184,.35);border-radius:12px;" +
+        "padding:12px;font-family:system-ui,sans-serif;font-size:12px;box-shadow:0 10px 30px rgba(0,0,0,.45)";
+      panel.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+          <strong>Sala: <span id="mc-sala">${salaCodigo}</span></strong>
+          <button id="mc-toggle" type="button" style="background:#1e293b;color:#f8fafc;border:0;border-radius:6px;padding:2px 8px;cursor:pointer;">—</button>
+        </div>
+        <div id="mc-body">
+          <div style="display:flex;gap:6px;margin-bottom:8px;">
+            <input id="mc-nombre" type="text" placeholder="Tu nombre" maxlength="24"
+              style="flex:1;min-width:0;padding:6px 8px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#f8fafc;" />
+            <button id="mc-entrar" type="button"
+              style="padding:6px 10px;border-radius:6px;border:0;background:#38bdf8;color:#0f172a;font-weight:700;cursor:pointer;">Entrar</button>
+          </div>
+          <div id="mc-estado" style="color:#94a3b8;margin-bottom:8px;">Sin unirte todavía</div>
+          <div style="font-weight:700;margin-bottom:4px;">En espera</div>
+          <ul id="mc-jugadores" style="margin:0 0 8px 16px;padding:0;"></ul>
+          <div style="font-weight:700;margin-bottom:4px;">Ranking</div>
+          <ol id="mc-ranking" style="margin:0;padding-left:18px;"></ol>
+        </div>
+      `;
+      document.body.appendChild(panel);
+
+      document.getElementById("mc-toggle").addEventListener("click", () => {
+        const body = document.getElementById("mc-body");
+        const hidden = body.style.display === "none";
+        body.style.display = hidden ? "block" : "none";
+        document.getElementById("mc-toggle").textContent = hidden ? "—" : "+";
+      });
+
+      function escapeHtml(s) {
+        return String(s || "").replace(/[&<>"']/g, (m) => ({
+          "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+        }[m]));
+      }
+
+      async function asegurarSala() {
+        await sb.from("salas").upsert({ codigo: salaCodigo, estado: "espera" }, { onConflict: "codigo" });
+      }
+
+      async function cargarJugadores() {
+        const { data } = await sb
+          .from("jugadores")
+          .select("id, nombre, listo")
+          .eq("sala_codigo", salaCodigo)
+          .order("id", { ascending: true });
+        const ul = document.getElementById("mc-jugadores");
+        ul.innerHTML = (data || [])
+          .map((j) => `<li>${escapeHtml(j.nombre)} ${j.listo ? "✅" : ""}</li>`)
+          .join("") || "<li>Nadie aún</li>";
+      }
+
+      async function cargarRanking() {
+        const { data } = await sb
+          .from("puntuaciones")
+          .select("nombre, puntaje, tiempo_seg")
+          .eq("sala_codigo", salaCodigo)
+          .order("puntaje", { ascending: false })
+          .order("tiempo_seg", { ascending: true })
+          .limit(10);
+        const ol = document.getElementById("mc-ranking");
+        ol.innerHTML = (data || [])
+          .map((r) => `<li>${escapeHtml(r.nombre)} — <b>${r.puntaje}</b> pts (${r.tiempo_seg ?? 0}s)</li>`)
+          .join("") || "<li>Sin puntajes aún</li>";
+      }
+
+      async function entrarASala(nombreCustom) {
+        const input = document.getElementById("mc-nombre");
+        const nombre = (nombreCustom || input.value || "").trim() || "Jugador";
+        input.value = nombre;
+
+        await asegurarSala();
+        if (jugadorActual) return jugadorActual;
+
+        const { data, error } = await sb
+          .from("jugadores")
+          .insert({ sala_codigo: salaCodigo, nombre, listo: true })
+          .select()
+          .single();
+
+        if (error) {
+          document.getElementById("mc-estado").textContent = "Error al entrar: " + error.message;
+          return null;
+        }
+        jugadorActual = data;
+        document.getElementById("mc-estado").textContent = `Conectado como ${data.nombre}`;
+        await cargarJugadores();
+        return data;
+      }
+
+      document.getElementById("mc-entrar").addEventListener("click", () => entrarASala());
+
+      cloud.guardarPuntaje = async function (puntaje, tiempoSeg = 0, nombreCustom = null) {
+        const jugador = jugadorActual || (await entrarASala(nombreCustom));
+        const nombre = (nombreCustom || (jugador && jugador.nombre) || "Jugador").trim();
+        const { data, error } = await sb
+          .from("puntuaciones")
+          .insert({
+            sala_codigo: salaCodigo,
+            jugador_id: jugador ? jugador.id : null,
+            nombre,
+            puntaje: Number(puntaje) || 0,
+            tiempo_seg: Number(tiempoSeg) || 0
+          })
+          .select()
+          .single();
+
+        await cargarRanking();
+        return { data, error };
+      };
+
+      asegurarSala().then(() => {
+        cargarJugadores();
+        cargarRanking();
+      });
+
+      sb.channel("mision-" + salaCodigo)
+        .on("postgres_changes", { event: "*", schema: "public", table: "jugadores", filter: `sala_codigo=eq.${salaCodigo}` }, cargarJugadores)
+        .on("postgres_changes", { event: "*", schema: "public", table: "puntuaciones", filter: `sala_codigo=eq.${salaCodigo}` }, cargarRanking)
+        .subscribe();
+    })();
+  </script>
 </body>
 </html>
