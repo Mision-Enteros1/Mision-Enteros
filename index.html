@@ -899,149 +899,213 @@
     buildNumberLine();
     renderBoard();
   </script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script>
-      const SUPABASE_URL = "https://btgobvcfmhsaaasnrjcr.supabase.co";
-      const SUPABASE_KEY = "sb_publishable_xK-uUpWviamMcYtYfRUfXg_YSLbqJTz";
-      const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+  (function () {
+    const SUPABASE_URL = "https://btgobvcfmhsaaasnrjcr.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_xK-uUpWviamMcYtYfRUfXg_YSLbqJTz";
+    const MAX_ESTUDIANTES = 50;
 
-      const salaCodigo = (new URLSearchParams(window.location.search).get("sala") || "MATE3A").toUpperCase();
-      window.MisionCloud = { sb, salaCodigo };
-    </script>
-  <script>
-    (function () {
-      const cloud = window.MisionCloud;
-      if (!cloud || !cloud.sb) return;
+    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    const salaCodigo = (new URLSearchParams(window.location.search).get("sala") || "MATE3A").toUpperCase();
 
-      const { sb, salaCodigo } = cloud;
-      let jugadorActual = null;
+    let jugadorActual = null;
+    let inicioPartidaMs = null;
+    let puntajeGuardado = false;
 
-      // Panel flotante: sala de espera + ranking en vivo
-      const panel = document.createElement("div");
-      panel.id = "mision-cloud-panel";
-      panel.style.cssText =
-        "position:fixed;right:12px;bottom:12px;z-index:9999;width:270px;max-height:60vh;overflow:auto;" +
-        "background:#0b1220;color:#f8fafc;border:1px solid rgba(148,163,184,.35);border-radius:12px;" +
-        "padding:12px;font-family:system-ui,sans-serif;font-size:12px;box-shadow:0 10px 30px rgba(0,0,0,.45)";
-      panel.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
-          <strong>Sala: <span id="mc-sala">${salaCodigo}</span></strong>
-          <button id="mc-toggle" type="button" style="background:#1e293b;color:#f8fafc;border:0;border-radius:6px;padding:2px 8px;cursor:pointer;">—</button>
-        </div>
-        <div id="mc-body">
-          <div style="display:flex;gap:6px;margin-bottom:8px;">
-            <input id="mc-nombre" type="text" placeholder="Tu nombre" maxlength="24"
-              style="flex:1;min-width:0;padding:6px 8px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#f8fafc;" />
-            <button id="mc-entrar" type="button"
-              style="padding:6px 10px;border-radius:6px;border:0;background:#38bdf8;color:#0f172a;font-weight:700;cursor:pointer;">Entrar</button>
-          </div>
-          <div id="mc-estado" style="color:#94a3b8;margin-bottom:8px;">Sin unirte todavía</div>
-          <div style="font-weight:700;margin-bottom:4px;">En espera</div>
-          <ul id="mc-jugadores" style="margin:0 0 8px 16px;padding:0;"></ul>
-          <div style="font-weight:700;margin-bottom:4px;">Ranking</div>
-          <ol id="mc-ranking" style="margin:0;padding-left:18px;"></ol>
-        </div>
-      `;
-      document.body.appendChild(panel);
+    function escapeHtml(s) {
+      return String(s || "").replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
+    }
 
-      document.getElementById("mc-toggle").addEventListener("click", () => {
-        const body = document.getElementById("mc-body");
-        const hidden = body.style.display === "none";
-        body.style.display = hidden ? "block" : "none";
-        document.getElementById("mc-toggle").textContent = hidden ? "—" : "+";
+    function irAFaseRuleta() {
+      const botones = Array.from(document.querySelectorAll("button, [role='tab']"));
+      const tabRuleta = botones.find((el) => /ruleta/i.test((el.textContent || "").trim()));
+      if (tabRuleta) tabRuleta.click();
+    }
+
+    function sincronizarNombreJuego(nombre) {
+      const inputs = Array.from(document.querySelectorAll("input"))
+        .filter((el) => el.id !== "mc-intro-nombre");
+      inputs.forEach((inp) => {
+        inp.value = nombre;
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+        inp.dispatchEvent(new Event("change", { bubbles: true }));
       });
+    }
 
-      function escapeHtml(s) {
-        return String(s || "").replace(/[&<>"']/g, (m) => ({
-          "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-        }[m]));
+    // Fase 0: Pantalla inicial de nombre de pila
+    const intro = document.createElement("div");
+    intro.id = "mc-intro-modal";
+    intro.style.cssText =
+      "position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;" +
+      "background:rgba(2,6,23,.92);backdrop-filter:blur(6px);font-family:system-ui,sans-serif;padding:16px;";
+    intro.innerHTML = `
+      <div style="width:100%;max-width:420px;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:16px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.65);">
+        <div style="font-size:12px;color:#38bdf8;font-weight:700;letter-spacing:.06em;text-transform:uppercase;">
+          Fase 0 · Sala ${escapeHtml(salaCodigo)} · Cupo ${MAX_ESTUDIANTES}
+        </div>
+        <h2 style="margin:6px 0 8px;font-size:22px;">Misión Enteros</h2>
+        <p style="margin:0 0 14px;color:#94a3b8;font-size:14px;">
+          Escribe tu nombre de pila para entrar al ranking. Luego pasarás a <b>Ruleta → Dados → Carrito</b>.
+        </p>
+        <input id="mc-intro-nombre" type="text" maxlength="24" placeholder="Ej. Camila"
+          style="width:100%;box-sizing:border-box;padding:12px 14px;border-radius:10px;border:1px solid #475569;background:#020617;color:#f8fafc;font-size:15px;margin-bottom:12px;" />
+        <button id="mc-intro-entrar" type="button"
+          style="width:100%;padding:12px;border-radius:10px;border:0;background:#38bdf8;color:#0f172a;font-weight:800;font-size:15px;cursor:pointer;">
+          Comenzar (1. Ruleta)
+        </button>
+        <div id="mc-intro-msg" style="margin-top:10px;font-size:13px;color:#f87171;min-height:18px;"></div>
+      </div>
+    `;
+    document.body.appendChild(intro);
+
+    // Panel flotante: sala de espera + ranking en vivo
+    const panel = document.createElement("div");
+    panel.id = "mision-cloud-panel";
+    panel.style.cssText =
+      "position:fixed;right:12px;bottom:12px;z-index:9999;width:285px;max-height:60vh;overflow:auto;" +
+      "background:#0b1220;color:#f8fafc;border:1px solid rgba(148,163,184,.35);border-radius:12px;" +
+      "padding:12px;font-family:system-ui,sans-serif;font-size:12px;box-shadow:0 10px 30px rgba(0,0,0,.45)";
+    panel.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+        <strong>Sala: <span id="mc-sala">${escapeHtml(salaCodigo)}</span></strong>
+        <button id="mc-toggle" type="button" style="background:#1e293b;color:#f8fafc;border:0;border-radius:6px;padding:2px 8px;cursor:pointer;">—</button>
+      </div>
+      <div id="mc-body">
+        <div id="mc-estado" style="color:#94a3b8;margin-bottom:8px;">Esperando nombre...</div>
+        <div style="font-weight:700;margin-bottom:4px;">En espera (<span id="mc-cupo">0/${MAX_ESTUDIANTES}</span>)</div>
+        <ul id="mc-jugadores" style="margin:0 0 8px 16px;padding:0;"></ul>
+        <div style="font-weight:700;margin-bottom:4px;">Ranking (mayor puntaje / menor tiempo)</div>
+        <ol id="mc-ranking" style="margin:0;padding-left:18px;"></ol>
+      </div>
+    `;
+    document.body.appendChild(panel);
+
+    document.getElementById("mc-toggle").addEventListener("click", () => {
+      const body = document.getElementById("mc-body");
+      const hidden = body.style.display === "none";
+      body.style.display = hidden ? "block" : "none";
+      document.getElementById("mc-toggle").textContent = hidden ? "—" : "+";
+    });
+
+    async function asegurarSala() {
+      await sb.from("salas").upsert(
+        { codigo: salaCodigo, estado: "espera", capacidad: MAX_ESTUDIANTES },
+        { onConflict: "codigo" }
+      );
+    }
+
+    async function cargarJugadores() {
+      const { data } = await sb
+        .from("jugadores")
+        .select("id, nombre, listo")
+        .eq("sala_codigo", salaCodigo)
+        .order("id", { ascending: true });
+      const lista = data || [];
+      document.getElementById("mc-cupo").textContent = `${lista.length}/${MAX_ESTUDIANTES}`;
+      document.getElementById("mc-jugadores").innerHTML =
+        lista.map((j) => `<li>${escapeHtml(j.nombre)} ${j.listo ? "✅" : ""}</li>`).join("") || "<li>Nadie aún</li>";
+      return lista;
+    }
+
+    async function cargarRanking() {
+      const { data } = await sb
+        .from("puntuaciones")
+        .select("nombre, puntaje, tiempo_seg")
+        .eq("sala_codigo", salaCodigo)
+        .order("puntaje", { ascending: false })
+        .order("tiempo_seg", { ascending: true })
+        .limit(50);
+      const ol = document.getElementById("mc-ranking");
+      ol.innerHTML = (data || [])
+        .map((r) => `<li>${escapeHtml(r.nombre)} — <b>${r.puntaje}</b> pts (${Number(r.tiempo_seg || 0).toFixed(1)}s)</li>`)
+        .join("") || "<li>Sin puntajes aún</li>";
+    }
+
+    async function entrarConNombre() {
+      const input = document.getElementById("mc-intro-nombre");
+      const msg = document.getElementById("mc-intro-msg");
+      const nombre = (input.value || "").trim();
+      if (!nombre) {
+        msg.textContent = "Escribe tu nombre de pila para continuar.";
+        input.focus();
+        return;
       }
 
-      async function asegurarSala() {
-        await sb.from("salas").upsert({ codigo: salaCodigo, estado: "espera" }, { onConflict: "codigo" });
+      msg.style.color = "#94a3b8";
+      msg.textContent = "Conectando a la sala...";
+      await asegurarSala();
+
+      const actuales = await cargarJugadores();
+      if (actuales.length >= MAX_ESTUDIANTES) {
+        msg.style.color = "#f87171";
+        msg.textContent = `La sala alcanzó el límite de ${MAX_ESTUDIANTES} estudiantes.`;
+        return;
       }
 
-      async function cargarJugadores() {
-        const { data } = await sb
-          .from("jugadores")
-          .select("id, nombre, listo")
-          .eq("sala_codigo", salaCodigo)
-          .order("id", { ascending: true });
-        const ul = document.getElementById("mc-jugadores");
-        ul.innerHTML = (data || [])
-          .map((j) => `<li>${escapeHtml(j.nombre)} ${j.listo ? "✅" : ""}</li>`)
-          .join("") || "<li>Nadie aún</li>";
+      const { data, error } = await sb
+        .from("jugadores")
+        .insert({ sala_codigo: salaCodigo, nombre, listo: true })
+        .select()
+        .single();
+
+      if (error) {
+        msg.style.color = "#f87171";
+        msg.textContent = "Error: " + error.message;
+        return;
       }
 
-      async function cargarRanking() {
-        const { data } = await sb
-          .from("puntuaciones")
-          .select("nombre, puntaje, tiempo_seg")
-          .eq("sala_codigo", salaCodigo)
-          .order("puntaje", { ascending: false })
-          .order("tiempo_seg", { ascending: true })
-          .limit(10);
-        const ol = document.getElementById("mc-ranking");
-        ol.innerHTML = (data || [])
-          .map((r) => `<li>${escapeHtml(r.nombre)} — <b>${r.puntaje}</b> pts (${r.tiempo_seg ?? 0}s)</li>`)
-          .join("") || "<li>Sin puntajes aún</li>";
-      }
+      jugadorActual = data;
+      inicioPartidaMs = performance.now();
+      puntajeGuardado = false;
+      sincronizarNombreJuego(nombre);
+      document.getElementById("mc-estado").textContent = `Conectado: ${nombre}`;
+      intro.remove();
+      irAFaseRuleta();
+      await cargarJugadores();
+    }
 
-      async function entrarASala(nombreCustom) {
-        const input = document.getElementById("mc-nombre");
-        const nombre = (nombreCustom || input.value || "").trim() || "Jugador";
-        input.value = nombre;
+    document.getElementById("mc-intro-entrar").addEventListener("click", entrarConNombre);
+    document.getElementById("mc-intro-nombre").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") entrarConNombre();
+    });
 
-        await asegurarSala();
-        if (jugadorActual) return jugadorActual;
+    async function guardarPuntaje(puntaje, tiempoSeg = null, { permitirRepetir = false } = {}) {
+      if (puntajeGuardado && !permitirRepetir) return null;
+      const elapsed = tiempoSeg !== null
+        ? Number(tiempoSeg)
+        : (inicioPartidaMs ? (performance.now() - inicioPartidaMs) / 1000 : 0);
+      const nombre = (jugadorActual && jugadorActual.nombre) || "Jugador";
+      const res = await sb
+        .from("puntuaciones")
+        .insert({
+          sala_codigo: salaCodigo,
+          jugador_id: jugadorActual ? jugadorActual.id : null,
+          nombre,
+          puntaje: Number(puntaje) || 0,
+          tiempo_seg: Number(Math.max(0, elapsed).toFixed(1))
+        })
+        .select()
+        .single();
+      if (!res.error) puntajeGuardado = true;
+      await cargarRanking();
+      return res;
+    }
 
-        const { data, error } = await sb
-          .from("jugadores")
-          .insert({ sala_codigo: salaCodigo, nombre, listo: true })
-          .select()
-          .single();
+    window.MisionCloud = { sb, salaCodigo, guardarPuntaje };
 
-        if (error) {
-          document.getElementById("mc-estado").textContent = "Error al entrar: " + error.message;
-          return null;
-        }
-        jugadorActual = data;
-        document.getElementById("mc-estado").textContent = `Conectado como ${data.nombre}`;
-        await cargarJugadores();
-        return data;
-      }
+    asegurarSala().then(() => {
+      cargarJugadores();
+      cargarRanking();
+    });
 
-      document.getElementById("mc-entrar").addEventListener("click", () => entrarASala());
-
-      cloud.guardarPuntaje = async function (puntaje, tiempoSeg = 0, nombreCustom = null) {
-        const jugador = jugadorActual || (await entrarASala(nombreCustom));
-        const nombre = (nombreCustom || (jugador && jugador.nombre) || "Jugador").trim();
-        const { data, error } = await sb
-          .from("puntuaciones")
-          .insert({
-            sala_codigo: salaCodigo,
-            jugador_id: jugador ? jugador.id : null,
-            nombre,
-            puntaje: Number(puntaje) || 0,
-            tiempo_seg: Number(tiempoSeg) || 0
-          })
-          .select()
-          .single();
-
-        await cargarRanking();
-        return { data, error };
-      };
-
-      asegurarSala().then(() => {
-        cargarJugadores();
-        cargarRanking();
-      });
-
-      sb.channel("mision-" + salaCodigo)
-        .on("postgres_changes", { event: "*", schema: "public", table: "jugadores", filter: `sala_codigo=eq.${salaCodigo}` }, cargarJugadores)
-        .on("postgres_changes", { event: "*", schema: "public", table: "puntuaciones", filter: `sala_codigo=eq.${salaCodigo}` }, cargarRanking)
-        .subscribe();
-    })();
-  </script>
+    sb.channel("mision-" + salaCodigo)
+      .on("postgres_changes", { event: "*", schema: "public", table: "jugadores", filter: `sala_codigo=eq.${salaCodigo}` }, cargarJugadores)
+      .on("postgres_changes", { event: "*", schema: "public", table: "puntuaciones", filter: `sala_codigo=eq.${salaCodigo}` }, cargarRanking)
+      .subscribe();
+  })();
+</script>
 </body>
 </html>
