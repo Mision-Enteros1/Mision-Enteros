@@ -968,8 +968,6 @@
         <div id="mc-estado" style="color:#94a3b8;margin-bottom:8px;">Esperando nombre...</div>
         <div style="font-weight:700;margin-bottom:4px;">En espera (<span id="mc-cupo">0/${MAX_ESTUDIANTES}</span>)</div>
         <ul id="mc-jugadores" style="margin:0 0 8px 16px;padding:0;"></ul>
-        <div style="font-weight:700;margin-bottom:4px;">Podio / Ranking</div>
-        <ol id="mc-ranking" style="margin:0;padding-left:18px;"></ol>
       </div>
     `;
     document.body.appendChild(panel);
@@ -1047,12 +1045,6 @@
         .limit(50);
 
       const filas = data || [];
-      const ol = document.getElementById("mc-ranking");
-      ol.innerHTML = filas.map((r, i) => {
-        const medalla = i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : "";
-        return `<li>${medalla} ${escapeHtml(r.nombre)} — <b>${r.puntaje}</b> pts (${Number(r.tiempo_seg || 0).toFixed(1)}s)</li>`;
-      }).join("") || "<li>Sin puntajes aún</li>";
-
       pintarPodioTabla(filas);
     }
 
