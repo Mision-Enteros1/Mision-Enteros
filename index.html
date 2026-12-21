@@ -820,6 +820,7 @@
       document.getElementById("modeLabel").textContent = "Competencia";
       document.getElementById("roundLabel").textContent = "1 / 3";
       document.getElementById("scoreLabel").textContent = "0";
+      window.dispatchEvent(new CustomEvent("mision:inicio"));
       startTimer();
       spinWheel();
     }
@@ -836,17 +837,21 @@
 
     function finishCompetition() {
       clearInterval(timerId);
-      const name = (document.getElementById("playerName").value || "Jugador").trim();
-      const board = loadBoard();
-      board.push({ name, score: compScore, time: compElapsed.toFixed(1), date: new Date().toLocaleDateString() });
-      board.sort((a, b) => b.score - a.score || Number(a.time) - Number(b.time));
-      localStorage.setItem("mision_enteros_podio_v1", JSON.stringify(board.slice(0, 10)));
-      renderBoard();
-      feedback.textContent = `¡Competencia terminada! ${name}: ${compScore} pts en ${compElapsed.toFixed(1)}s.`;
-      feedback.className = "feedback ok";
-      compMode = false;
-      spinBtn.disabled = false;
-    }
+  const name = (document.getElementById("playerName").value || "Jugador").trim();
+  const finalTime = Number(compElapsed.toFixed(1));
+  const board = loadBoard();
+  board.push({ name, score: compScore, time: finalTime.toFixed(1), date: new Date().toLocaleDateString() });
+  board.sort((a, b) => b.score - a.score || Number(a.time) - Number(b.time));
+  localStorage.setItem("mision_enteros_podio_v1", JSON.stringify(board.slice(0, 10)));
+  renderBoard();
+  window.dispatchEvent(new CustomEvent("mision:fin", {
+    detail: { name, score: compScore, time: finalTime }
+  }));
+  feedback.textContent = `¡Competencia terminada! ${name}: ${compScore} pts en ${finalTime.toFixed(1)}s.`;
+  feedback.className = "feedback ok";
+  compMode = false;
+  spinBtn.disabled = false;
+}
 
     function loadBoard() {
       try { return JSON.parse(localStorage.getItem("mision_enteros_podio_v1") || "[]"); }
@@ -905,32 +910,44 @@
     const SUPABASE_URL = "https://btgobvcfmhsaaasnrjcr.supabase.co";
     const SUPABASE_KEY = "sb_publishable_xK-uUpWviamMcYtYfRUfXg_YSLbqJTz";
     const MAX_ESTUDIANTES = 50;
+    const HEARTBEAT_MS = 15000;
+    const STALE_MS = 45000;
 
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
     const salaCodigo = (new URLSearchParams(window.location.search).get("sala") || "MATE3A").toUpperCase();
 
+    function getClientId() {
+      const k = "mision_enteros_client_id";
+      let id = sessionStorage.getItem(k);
+      if (!id) {
+        id = (crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+        sessionStorage.setItem(k, id);
+      }
+      return id;
+    }
+
+    const clientId = getClientId();
     let jugadorActual = null;
     let inicioPartidaMs = null;
     let puntajeGuardado = false;
-    let limpiando = false;
+    let heartbeatId = null;
+    let onlineIds = new Set();
 
     function escapeHtml(s) {
       return String(s || "").replace(/[&<>"']/g, (m) => ({
-        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+        "&": "&", "<": "<", ">": ">", '"': """, "'": "'"
       }[m]));
     }
 
     function sincronizarNombreJuego(nombre) {
-      const inputs = Array.from(document.querySelectorAll("input"))
-        .filter((el) => el.id !== "mc-intro-nombre");
-      inputs.forEach((inp) => {
+      const inp = document.getElementById("playerName");
+      if (inp) {
         inp.value = nombre;
         inp.dispatchEvent(new Event("input", { bubbles: true }));
-        inp.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      }
     }
 
-    // Fase 0: Nombre de pila
+    // Modal de entrada
     const intro = document.createElement("div");
     intro.id = "mc-intro-modal";
     intro.style.cssText =
@@ -952,7 +969,7 @@
     `;
     document.body.appendChild(intro);
 
-    // Panel flotante
+    // Panel de sala
     const panel = document.createElement("div");
     panel.id = "mision-cloud-panel";
     panel.style.cssText =
@@ -966,7 +983,7 @@
       </div>
       <div id="mc-body">
         <div id="mc-estado" style="color:#94a3b8;margin-bottom:8px;">Esperando nombre...</div>
-        <div style="font-weight:700;margin-bottom:4px;">En espera (<span id="mc-cupo">0/${MAX_ESTUDIANTES}</span>)</div>
+        <div style="font-weight:700;margin-bottom:4px;">En línea (<span id="mc-cupo">0/${MAX_ESTUDIANTES}</span>)</div>
         <ul id="mc-jugadores" style="margin:0 0 8px 16px;padding:0;"></ul>
       </div>
     `;
@@ -979,25 +996,14 @@
       document.getElementById("mc-toggle").textContent = hidden ? "—" : "+";
     });
 
-    function borrarJugadorAlSalir() {
-      if (!jugadorActual || !jugadorActual.id || limpiando) return;
-      limpiando = true;
-      const id = jugadorActual.id;
-      try {
-        fetch(`${SUPABASE_URL}/rest/v1/jugadores?id=eq.${encodeURIComponent(id)}`, {
-          method: "DELETE",
-          headers: {
-            apikey: SUPABASE_KEY,
-            Authorization: `Bearer ${SUPABASE_KEY}`,
-            Prefer: "return=minimal"
-          },
-          keepalive: true
-        });
-      } catch (_) {}
-    }
+    const channel = sb.channel("mision-" + salaCodigo, {
+      config: { presence: { key: clientId } }
+    });
 
-    window.addEventListener("pagehide", borrarJugadorAlSalir);
-    window.addEventListener("beforeunload", borrarJugadorAlSalir);
+    function syncPresenceIds() {
+      const state = channel.presenceState();
+      onlineIds = new Set(Object.keys(state || {}));
+    }
 
     async function asegurarSala() {
       await sb.from("salas").upsert(
@@ -1006,25 +1012,35 @@
       );
     }
 
+    function esActivo(lastSeen) {
+      if (!lastSeen) return true;
+      return (Date.now() - new Date(lastSeen).getTime()) <= STALE_MS;
+    }
+
     async function cargarJugadores() {
       const { data } = await sb
         .from("jugadores")
-        .select("id, nombre, listo")
+        .select("id, client_id, nombre, listo, last_seen")
         .eq("sala_codigo", salaCodigo)
         .order("id", { ascending: true });
-      const lista = data || [];
+
+      const lista = (data || []).filter((j) =>
+        (onlineIds.size ? onlineIds.has(j.client_id) : true) && esActivo(j.last_seen)
+      );
       document.getElementById("mc-cupo").textContent = `${lista.length}/${MAX_ESTUDIANTES}`;
       document.getElementById("mc-jugadores").innerHTML =
-        lista.map((j) => `<li>${escapeHtml(j.nombre)} ${j.listo ? "✅" : ""}</li>`).join("") || "<li>Nadie aún</li>";
+        lista.map((j) => `<li>${escapeHtml(j.nombre)} ${j.listo ? "✅" : ""}</li>`).join("") || "<li>Nadie en línea</li>";
       return lista;
     }
 
     function pintarPodioTabla(filas) {
       const tbody = document.querySelector("table tbody");
       if (!tbody) return;
-      const fecha = new Date().toLocaleDateString("es-PE");
       tbody.innerHTML = filas.map((r, i) => {
         const puesto = i === 0 ? "1.º 🥇" : i === 1 ? "2.º 🥈" : i === 2 ? "3.º 🥉" : `${i + 1}.º`;
+        const fecha = r.created_at
+          ? new Date(r.created_at).toLocaleDateString("es-PE")
+          : "—";
         return `<tr>
           <td>${puesto}</td>
           <td>${escapeHtml(r.nombre)}</td>
@@ -1032,20 +1048,32 @@
           <td>${Number(r.tiempo_seg || 0).toFixed(1)}s</td>
           <td>${fecha}</td>
         </tr>`;
-      }).join("") || `<tr><td colspan="5">Sin puntajes aún</td></tr>`;
+      }).join("") || `<tr><td colspan="5">Sin puntajes en línea aún</td></tr>`;
     }
 
     async function cargarRanking() {
       const { data } = await sb
         .from("puntuaciones")
-        .select("nombre, puntaje, tiempo_seg")
+        .select("client_id, nombre, puntaje, tiempo_seg, created_at")
         .eq("sala_codigo", salaCodigo)
         .order("puntaje", { ascending: false })
         .order("tiempo_seg", { ascending: true })
         .limit(50);
 
-      const filas = data || [];
+      // Si quieres ranking SOLO de quienes están en línea ahora, filtra por onlineIds
+      const filas = (data || []).filter((r) =>
+        onlineIds.size ? onlineIds.has(r.client_id) : true
+      );
       pintarPodioTabla(filas);
+    }
+
+    async function heartbeat() {
+      if (!jugadorActual) return;
+      await sb
+        .from("jugadores")
+        .update({ last_seen: new Date().toISOString() })
+        .eq("sala_codigo", salaCodigo)
+        .eq("client_id", clientId);
     }
 
     async function entrarConNombre() {
@@ -1062,9 +1090,6 @@
       msg.textContent = "Conectando...";
       await asegurarSala();
 
-      // Evita duplicados si el mismo nombre recarga
-      await sb.from("jugadores").delete().eq("sala_codigo", salaCodigo).eq("nombre", nombre);
-
       const actuales = await cargarJugadores();
       if (actuales.length >= MAX_ESTUDIANTES) {
         msg.style.color = "#f87171";
@@ -1074,7 +1099,16 @@
 
       const { data, error } = await sb
         .from("jugadores")
-        .insert({ sala_codigo: salaCodigo, nombre, listo: true })
+        .upsert(
+          {
+            sala_codigo: salaCodigo,
+            client_id: clientId,
+            nombre,
+            listo: true,
+            last_seen: new Date().toISOString()
+          },
+          { onConflict: "sala_codigo,client_id" }
+        )
         .select()
         .single();
 
@@ -1085,13 +1119,17 @@
       }
 
       jugadorActual = data;
-      limpiando = false;
       inicioPartidaMs = performance.now();
       puntajeGuardado = false;
       sincronizarNombreJuego(nombre);
       document.getElementById("mc-estado").textContent = `Conectado: ${nombre}`;
       intro.remove();
+
+      await channel.track({ client_id: clientId, nombre, joined_at: Date.now() });
+      clearInterval(heartbeatId);
+      heartbeatId = setInterval(heartbeat, HEARTBEAT_MS);
       await cargarJugadores();
+      await cargarRanking();
     }
 
     document.getElementById("mc-intro-entrar").addEventListener("click", entrarConNombre);
@@ -1099,16 +1137,19 @@
       if (e.key === "Enter") entrarConNombre();
     });
 
-    async function guardarPuntaje(puntaje, tiempoSeg = null, { permitirRepetir = false } = {}) {
-      if (puntajeGuardado && !permitirRepetir) return null;
+    async function guardarPuntaje(puntaje, tiempoSeg = null) {
+      if (puntajeGuardado) return null;
       const elapsed = tiempoSeg !== null
         ? Number(tiempoSeg)
         : (inicioPartidaMs ? (performance.now() - inicioPartidaMs) / 1000 : 0);
-      const nombre = (jugadorActual && jugadorActual.nombre) || "Jugador";
+      const nombre = (jugadorActual && jugadorActual.nombre) ||
+        (document.getElementById("playerName")?.value || "Jugador").trim();
+
       const res = await sb
         .from("puntuaciones")
         .insert({
           sala_codigo: salaCodigo,
+          client_id: clientId,
           jugador_id: jugadorActual ? jugadorActual.id : null,
           nombre,
           puntaje: Number(puntaje) || 0,
@@ -1116,31 +1157,38 @@
         })
         .select()
         .single();
+
       if (!res.error) puntajeGuardado = true;
       await cargarRanking();
       return res;
     }
 
-    const obsFin = new MutationObserver(() => {
-      const txt = document.body.innerText || "";
-      const m = txt.match(/Competencia terminada!\s*([^:]+):\s*(\d+)\s*pts\s*en\s*([\d.]+)s/i);
-      if (m && !puntajeGuardado) {
-        guardarPuntaje(Number(m[2]), Number(m[3]));
-      }
+    window.addEventListener("mision:inicio", () => {
+      puntajeGuardado = false;
+      inicioPartidaMs = performance.now();
     });
-    obsFin.observe(document.body, { childList: true, subtree: true, characterData: true });
 
-    window.MisionCloud = { sb, salaCodigo, guardarPuntaje };
+    window.addEventListener("mision:fin", (ev) => {
+      const { score, time } = ev.detail || {};
+      guardarPuntaje(score, time);
+    });
+
+    channel
+      .on("presence", { event: "sync" }, async () => {
+        syncPresenceIds();
+        await cargarJugadores();
+        await cargarRanking();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "jugadores", filter: `sala_codigo=eq.${salaCodigo}` }, cargarJugadores)
+      .on("postgres_changes", { event: "*", schema: "public", table: "puntuaciones", filter: `sala_codigo=eq.${salaCodigo}` }, cargarRanking)
+      .subscribe();
+
+    window.MisionCloud = { sb, salaCodigo, clientId, guardarPuntaje };
 
     asegurarSala().then(() => {
       cargarJugadores();
       cargarRanking();
     });
-
-    sb.channel("mision-" + salaCodigo)
-      .on("postgres_changes", { event: "*", schema: "public", table: "jugadores", filter: `sala_codigo=eq.${salaCodigo}` }, cargarJugadores)
-      .on("postgres_changes", { event: "*", schema: "public", table: "puntuaciones", filter: `sala_codigo=eq.${salaCodigo}` }, cargarRanking)
-      .subscribe();
   })();
 </script>
 </body>
