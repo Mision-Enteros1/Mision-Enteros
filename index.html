@@ -912,17 +912,12 @@
     let jugadorActual = null;
     let inicioPartidaMs = null;
     let puntajeGuardado = false;
+    let limpiando = false;
 
     function escapeHtml(s) {
       return String(s || "").replace(/[&<>"']/g, (m) => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
       }[m]));
-    }
-
-    function irAFaseRuleta() {
-      const botones = Array.from(document.querySelectorAll("button, [role='tab']"));
-      const tabRuleta = botones.find((el) => /ruleta/i.test((el.textContent || "").trim()));
-      if (tabRuleta) tabRuleta.click();
     }
 
     function sincronizarNombreJuego(nombre) {
@@ -935,33 +930,29 @@
       });
     }
 
-    // Fase 0: Pantalla inicial de nombre de pila
+    // Fase 0: Nombre de pila
     const intro = document.createElement("div");
     intro.id = "mc-intro-modal";
     intro.style.cssText =
       "position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;" +
       "background:rgba(2,6,23,.92);backdrop-filter:blur(6px);font-family:system-ui,sans-serif;padding:16px;";
     intro.innerHTML = `
-      <div style="width:100%;max-width:420px;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:16px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.65);">
-        <div style="font-size:12px;color:#38bdf8;font-weight:700;letter-spacing:.06em;text-transform:uppercase;">
-          Fase 0 · Sala ${escapeHtml(salaCodigo)} · Cupo ${MAX_ESTUDIANTES}
-        </div>
+      <div style="width:100%;max-width:420px;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:16px;padding:24px;">
+        <div style="font-size:12px;color:#38bdf8;font-weight:700;">SALA ${escapeHtml(salaCodigo)} · CUPO ${MAX_ESTUDIANTES}</div>
         <h2 style="margin:6px 0 8px;font-size:22px;">Misión Enteros</h2>
-        <p style="margin:0 0 14px;color:#94a3b8;font-size:14px;">
-          Escribe tu nombre de pila para entrar al ranking. Luego pasarás a <b>Ruleta → Dados → Carrito</b>.
-        </p>
+        <p style="margin:0 0 14px;color:#94a3b8;font-size:14px;">Escribe tu nombre de pila para entrar.</p>
         <input id="mc-intro-nombre" type="text" maxlength="24" placeholder="Ej. Camila"
           style="width:100%;box-sizing:border-box;padding:12px 14px;border-radius:10px;border:1px solid #475569;background:#020617;color:#f8fafc;font-size:15px;margin-bottom:12px;" />
         <button id="mc-intro-entrar" type="button"
           style="width:100%;padding:12px;border-radius:10px;border:0;background:#38bdf8;color:#0f172a;font-weight:800;font-size:15px;cursor:pointer;">
-          Comenzar (1. Ruleta)
+          Comenzar
         </button>
         <div id="mc-intro-msg" style="margin-top:10px;font-size:13px;color:#f87171;min-height:18px;"></div>
       </div>
     `;
     document.body.appendChild(intro);
 
-    // Panel flotante: sala de espera + ranking en vivo
+    // Panel flotante
     const panel = document.createElement("div");
     panel.id = "mision-cloud-panel";
     panel.style.cssText =
@@ -977,7 +968,7 @@
         <div id="mc-estado" style="color:#94a3b8;margin-bottom:8px;">Esperando nombre...</div>
         <div style="font-weight:700;margin-bottom:4px;">En espera (<span id="mc-cupo">0/${MAX_ESTUDIANTES}</span>)</div>
         <ul id="mc-jugadores" style="margin:0 0 8px 16px;padding:0;"></ul>
-        <div style="font-weight:700;margin-bottom:4px;">Ranking (mayor puntaje / menor tiempo)</div>
+        <div style="font-weight:700;margin-bottom:4px;">Podio / Ranking</div>
         <ol id="mc-ranking" style="margin:0;padding-left:18px;"></ol>
       </div>
     `;
@@ -989,6 +980,26 @@
       body.style.display = hidden ? "block" : "none";
       document.getElementById("mc-toggle").textContent = hidden ? "—" : "+";
     });
+
+    function borrarJugadorAlSalir() {
+      if (!jugadorActual || !jugadorActual.id || limpiando) return;
+      limpiando = true;
+      const id = jugadorActual.id;
+      try {
+        fetch(`${SUPABASE_URL}/rest/v1/jugadores?id=eq.${encodeURIComponent(id)}`, {
+          method: "DELETE",
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${SUPABASE_KEY}`,
+            Prefer: "return=minimal"
+          },
+          keepalive: true
+        });
+      } catch (_) {}
+    }
+
+    window.addEventListener("pagehide", borrarJugadorAlSalir);
+    window.addEventListener("beforeunload", borrarJugadorAlSalir);
 
     async function asegurarSala() {
       await sb.from("salas").upsert(
@@ -1010,6 +1021,22 @@
       return lista;
     }
 
+    function pintarPodioTabla(filas) {
+      const tbody = document.querySelector("table tbody");
+      if (!tbody) return;
+      const fecha = new Date().toLocaleDateString("es-PE");
+      tbody.innerHTML = filas.map((r, i) => {
+        const puesto = i === 0 ? "1.º 🥇" : i === 1 ? "2.º 🥈" : i === 2 ? "3.º 🥉" : `${i + 1}.º`;
+        return `<tr>
+          <td>${puesto}</td>
+          <td>${escapeHtml(r.nombre)}</td>
+          <td><b>${r.puntaje}</b></td>
+          <td>${Number(r.tiempo_seg || 0).toFixed(1)}s</td>
+          <td>${fecha}</td>
+        </tr>`;
+      }).join("") || `<tr><td colspan="5">Sin puntajes aún</td></tr>`;
+    }
+
     async function cargarRanking() {
       const { data } = await sb
         .from("puntuaciones")
@@ -1018,10 +1045,15 @@
         .order("puntaje", { ascending: false })
         .order("tiempo_seg", { ascending: true })
         .limit(50);
+
+      const filas = data || [];
       const ol = document.getElementById("mc-ranking");
-      ol.innerHTML = (data || [])
-        .map((r) => `<li>${escapeHtml(r.nombre)} — <b>${r.puntaje}</b> pts (${Number(r.tiempo_seg || 0).toFixed(1)}s)</li>`)
-        .join("") || "<li>Sin puntajes aún</li>";
+      ol.innerHTML = filas.map((r, i) => {
+        const medalla = i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : "";
+        return `<li>${medalla} ${escapeHtml(r.nombre)} — <b>${r.puntaje}</b> pts (${Number(r.tiempo_seg || 0).toFixed(1)}s)</li>`;
+      }).join("") || "<li>Sin puntajes aún</li>";
+
+      pintarPodioTabla(filas);
     }
 
     async function entrarConNombre() {
@@ -1029,19 +1061,22 @@
       const msg = document.getElementById("mc-intro-msg");
       const nombre = (input.value || "").trim();
       if (!nombre) {
-        msg.textContent = "Escribe tu nombre de pila para continuar.";
+        msg.textContent = "Escribe tu nombre de pila.";
         input.focus();
         return;
       }
 
       msg.style.color = "#94a3b8";
-      msg.textContent = "Conectando a la sala...";
+      msg.textContent = "Conectando...";
       await asegurarSala();
+
+      // Evita duplicados si el mismo nombre recarga
+      await sb.from("jugadores").delete().eq("sala_codigo", salaCodigo).eq("nombre", nombre);
 
       const actuales = await cargarJugadores();
       if (actuales.length >= MAX_ESTUDIANTES) {
         msg.style.color = "#f87171";
-        msg.textContent = `La sala alcanzó el límite de ${MAX_ESTUDIANTES} estudiantes.`;
+        msg.textContent = `Sala llena (${MAX_ESTUDIANTES} estudiantes).`;
         return;
       }
 
@@ -1058,12 +1093,12 @@
       }
 
       jugadorActual = data;
+      limpiando = false;
       inicioPartidaMs = performance.now();
       puntajeGuardado = false;
       sincronizarNombreJuego(nombre);
       document.getElementById("mc-estado").textContent = `Conectado: ${nombre}`;
       intro.remove();
-      irAFaseRuleta();
       await cargarJugadores();
     }
 
@@ -1093,6 +1128,15 @@
       await cargarRanking();
       return res;
     }
+
+    const obsFin = new MutationObserver(() => {
+      const txt = document.body.innerText || "";
+      const m = txt.match(/Competencia terminada!\s*([^:]+):\s*(\d+)\s*pts\s*en\s*([\d.]+)s/i);
+      if (m && !puntajeGuardado) {
+        guardarPuntaje(Number(m[2]), Number(m[3]));
+      }
+    });
+    obsFin.observe(document.body, { childList: true, subtree: true, characterData: true });
 
     window.MisionCloud = { sb, salaCodigo, guardarPuntaje };
 
